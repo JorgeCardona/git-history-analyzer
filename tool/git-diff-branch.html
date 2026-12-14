@@ -1756,13 +1756,13 @@
         updateProgress(15, 'Buscando ancestro común entre ambas ramas...');
         await yieldUI();
 
-        let compareStartOid = resolvedBaseOid;
-        let compareEndOid = resolvedTargetOid;
+        let compareStartOid = resolvedTargetOid;
+        let compareEndOid = resolvedBaseOid;
 
         if (baseName !== targetName) {
           const mbOid = await findMergeBase(resolvedBaseOid, resolvedTargetOid);
           compareStartOid = resolvedTargetOid;
-          compareEndOid = mbOid || resolvedBaseOid;
+          compareEndOid = (!mbOid || mbOid === resolvedTargetOid) ? resolvedBaseOid : mbOid;
         }
 
         cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, targetBack);
