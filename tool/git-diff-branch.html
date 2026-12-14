@@ -949,18 +949,20 @@
 
     const yieldUI = () => new Promise(resolve => setTimeout(resolve, 0));
 
-    function formatGitCmd(context, baseLabel, targetLabel, sameBranch) {
+    function formatGitCmd(context, baseLabel, targetLabel, sameBranch, targetBack = 0) {
       if (sameBranch) {
         return `git diff -U${context} ${baseLabel}..${targetLabel}`;
       }
-      return `git checkout ${baseLabel}; git diff -U${context} ${baseLabel}...${targetLabel}`;
+      const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
+      return `git checkout ${baseLabel}; git diff -U${context} ${baseLabel}...${headRef}`;
     }
 
-    function formatStatCmd(baseLabel, targetLabel, sameBranch) {
+    function formatStatCmd(baseLabel, targetLabel, sameBranch, targetBack = 0) {
       if (sameBranch) {
         return `git diff --stat --summary ${baseLabel}..${targetLabel}`;
       }
-      return `git diff --stat --summary ${baseLabel}...${targetLabel}`;
+      const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
+      return `git diff --stat --summary ${baseLabel}...${headRef}`;
     }
 
     function updateCommandViewer() {
@@ -974,8 +976,8 @@
       const targetLabel = targetBack > 0 ? `${targetName}~${targetBack}` : targetName;
       const sameBranch = (baseName !== '<RamaBase>' && targetName !== '<RamaNueva>' && baseName === targetName);
 
-      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, sameBranch);
-      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, sameBranch);
+      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, sameBranch, targetBack);
+      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, sameBranch, targetBack);
     }
 
     baseInput.addEventListener('input', updateCommandViewer);
@@ -1736,25 +1738,19 @@
 
         let compareStartOid = resolvedBaseOid;
 
-        let noMergeBaseFallback = false;
         if (baseName !== targetName) {
           const mbOid = await findMergeBase(resolvedBaseOid, resolvedTargetOid);
-          if (!mbOid) {
-            // Sin ancestro común: comparar directamente base contra compare para mostrar los cambios entre ambas ramas
+          if (!mbOid || mbOid === resolvedTargetOid) {
+            // Si no hay merge-base o compare no tiene commits nuevos respecto al ancestro común,
+            // usar resolvedBaseOid como punto de partida para mostrar diferencias reales entre ambas ramas
             compareStartOid = resolvedBaseOid;
-            noMergeBaseFallback = true;
           } else {
             compareStartOid = mbOid;
           }
         }
 
-        if (noMergeBaseFallback) {
-          cmdViewer.textContent = `git checkout ${baseLabel}; git diff -U${context} ${baseLabel}..${targetLabel}   [no merge-base -> direct diff]`;
-          cmdStatViewer.textContent = `git diff --stat --summary ${baseLabel}..${targetLabel}`;
-        } else {
-          cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName);
-          cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName);
-        }
+        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, targetBack);
+        cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName, targetBack);
 
         updateProgress(25, 'Comparando árboles de carpetas (ignorando directorios sin cambios)...');
         await yieldUI();
