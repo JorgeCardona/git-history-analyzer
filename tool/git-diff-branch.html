@@ -949,20 +949,34 @@
 
     const yieldUI = () => new Promise(resolve => setTimeout(resolve, 0));
 
+    function ensureOriginPrefix(branchLabel) {
+      if (!branchLabel || branchLabel === '<RamaBase>' || branchLabel === 'HEAD' || branchLabel.startsWith('HEAD~')) {
+        return branchLabel;
+      }
+      if (branchLabel.startsWith('origin/')) {
+        return branchLabel;
+      }
+      return `origin/${branchLabel}`;
+    }
+
     function formatGitCmd(context, baseLabel, targetLabel, sameBranch, targetBack = 0) {
+      const originBase = ensureOriginPrefix(baseLabel);
       if (sameBranch) {
-        return `git diff -U${context} ${baseLabel}..${targetLabel}`;
+        const originTarget = ensureOriginPrefix(targetLabel);
+        return `git diff -U${context} ${originBase}..${originTarget}`;
       }
       const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
-      return `git checkout ${baseLabel}; git diff -U${context} ${baseLabel}...${headRef}`;
+      return `git checkout ${originBase}; git diff -U${context} ${originBase}...${headRef}`;
     }
 
     function formatStatCmd(baseLabel, targetLabel, sameBranch, targetBack = 0) {
+      const originBase = ensureOriginPrefix(baseLabel);
       if (sameBranch) {
-        return `git diff --stat --summary ${baseLabel}..${targetLabel}`;
+        const originTarget = ensureOriginPrefix(targetLabel);
+        return `git diff --stat --summary ${originBase}..${originTarget}`;
       }
       const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
-      return `git diff --stat --summary ${baseLabel}...${headRef}`;
+      return `git diff --stat --summary ${originBase}...${headRef}`;
     }
 
     function updateCommandViewer() {
@@ -1718,7 +1732,8 @@
         updateProgress(5, `Resolviendo referencias (${baseLabel} vs ${targetLabel})...`);
         await yieldUI();
 
-        const rawBaseOid = refsMap[baseName];
+        const originBaseCandidate = baseName.startsWith('origin/') ? baseName : `origin/${baseName}`;
+        const rawBaseOid = refsMap[originBaseCandidate] || refsMap[baseName];
         const rawTargetOid = refsMap[targetName];
         if (!rawBaseOid) throw new Error(`La rama base "${baseName}" no existe en este repositorio.`);
         if (!rawTargetOid) throw new Error(`La rama destino "${targetName}" no existe en este repositorio.`);
