@@ -691,7 +691,7 @@
       <div class="field">
         <div style="display: flex; gap: 8px;">
           <button type="button" class="btn-compare" id="btnCompare" disabled style="flex: 2;">▶ 4. Compare Branches</button>
-          <button type="button" class="btn-export" id="btnExportReport" disabled style="flex: 1; white-space: nowrap; padding: 11px 12px;" title="Export current comparison report as standalone HTML">📥 Export Report</button>
+          <button type="button" class="btn-export" id="btnExportReport" disabled style="flex: 1;" title="Export current comparison report as standalone HTML">📥 Export Report</button>
         </div>
         <small id="btnCompareSmall" style="text-align: center;">Runs analysis between base and compare.</small>
       </div>
@@ -949,36 +949,20 @@
 
     const yieldUI = () => new Promise(resolve => setTimeout(resolve, 0));
 
-    function ensureOriginPrefix(branchLabel) {
-      if (!branchLabel || branchLabel === '<RamaBase>' || branchLabel === '<RamaNueva>' || branchLabel === 'HEAD' || branchLabel.startsWith('HEAD~')) {
-        return branchLabel;
+    function formatGitCmd(context, baseLabel, targetLabel, sameBranch, useTwoDots = false) {
+      if (sameBranch) {
+        return `git diff -U${context} ${baseLabel}..${targetLabel}`;
       }
-      if (branchLabel.startsWith('origin/')) {
-        return branchLabel;
-      }
-      return `origin/${branchLabel}`;
+      const sep = useTwoDots ? '..' : '...';
+      return `git checkout ${baseLabel}; git diff -U${context} ${baseLabel}${sep}${targetLabel}`;
     }
 
-    function formatGitCmd(context, baseLabel, targetLabel, sameBranch, targetBack = 0) {
+    function formatStatCmd(baseLabel, targetLabel, sameBranch, useTwoDots = false) {
       if (sameBranch) {
-        const originBase = ensureOriginPrefix(baseLabel);
-        const originTarget = ensureOriginPrefix(targetLabel);
-        return `git diff -U${context} ${originBase}..${originTarget}`;
+        return `git diff --stat --summary ${baseLabel}..${targetLabel}`;
       }
-      const originCompare = ensureOriginPrefix(targetLabel);
-      const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
-      return `git checkout ${baseLabel}; git diff -U${context} ${originCompare}...${headRef}`;
-    }
-
-    function formatStatCmd(baseLabel, targetLabel, sameBranch, targetBack = 0) {
-      if (sameBranch) {
-        const originBase = ensureOriginPrefix(baseLabel);
-        const originTarget = ensureOriginPrefix(targetLabel);
-        return `git diff --stat --summary ${originBase}..${originTarget}`;
-      }
-      const originCompare = ensureOriginPrefix(targetLabel);
-      const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
-      return `git diff --stat --summary ${originCompare}...${headRef}`;
+      const sep = useTwoDots ? '..' : '...';
+      return `git diff --stat --summary ${baseLabel}${sep}${targetLabel}`;
     }
 
     function updateCommandViewer() {
@@ -992,8 +976,8 @@
       const targetLabel = targetBack > 0 ? `${targetName}~${targetBack}` : targetName;
       const sameBranch = (baseName !== '<RamaBase>' && targetName !== '<RamaNueva>' && baseName === targetName);
 
-      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, sameBranch, targetBack);
-      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, sameBranch, targetBack);
+      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, sameBranch, false);
+      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, sameBranch, false);
     }
 
     baseInput.addEventListener('input', updateCommandViewer);
@@ -1734,14 +1718,10 @@
         updateProgress(5, `Resolviendo referencias (${baseLabel} vs ${targetLabel})...`);
         await yieldUI();
 
-        const originBaseCandidate = baseName.startsWith('origin/') ? baseName : `origin/${baseName}`;
-        const rawBaseOid = (baseName === targetName)
-          ? refsMap[baseName]
-          : (refsMap[originBaseCandidate] || refsMap[baseName]);
+        const rawBaseOid = refsMap[baseName];
         const rawTargetOid = refsMap[targetName];
-
         if (!rawBaseOid) throw new Error(`La rama base "${baseName}" no existe en este repositorio.`);
-        if (!rawTargetOid) throw new Error(`La rama compare "${targetName}" no existe en este repositorio.`);
+        if (!rawTargetOid) throw new Error(`La rama destino "${targetName}" no existe en este repositorio.`);
 
         const resolvedBaseOid = await walkBackCommits(rawBaseOid, baseBack, baseName);
         const resolvedTargetOid = await walkBackCommits(rawTargetOid, targetBack, targetName);
@@ -1756,23 +1736,34 @@
         updateProgress(15, 'Buscando ancestro común entre ambas ramas...');
         await yieldUI();
 
-        let compareStartOid = resolvedTargetOid;
-        let compareEndOid = resolvedBaseOid;
+        let compareStartOid = resolvedBaseOid;
+        let useTwoDots = (baseName === targetName);
 
         if (baseName !== targetName) {
           const mbOid = await findMergeBase(resolvedBaseOid, resolvedTargetOid);
-          compareStartOid = resolvedTargetOid;
-          compareEndOid = (!mbOid || mbOid === resolvedTargetOid) ? resolvedBaseOid : mbOid;
+          if (!mbOid) {
+            // Ramas sin ancestro común (historias independientes): comparar base..compare directamente
+            compareStartOid = resolvedBaseOid;
+            useTwoDots = true;
+          } else if (mbOid === resolvedTargetOid) {
+            // Compare branch ya está contenida/mergeada en Base branch: usar base..compare directo para no dar 0 cambios
+            compareStartOid = resolvedBaseOid;
+            useTwoDots = true;
+          } else {
+            // Divergencia normal con ancestro común: usar base...compare (merge-base..compare)
+            compareStartOid = mbOid;
+            useTwoDots = false;
+          }
         }
 
-        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, targetBack);
-        cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName, targetBack);
+        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, useTwoDots);
+        cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName, useTwoDots);
 
         updateProgress(25, 'Comparando árboles de carpetas (ignorando directorios sin cambios)...');
         await yieldUI();
 
         const baseCommit = await getCommitInfo(compareStartOid);
-        const targetCommit = await getCommitInfo(compareEndOid);
+        const targetCommit = await getCommitInfo(resolvedTargetOid);
 
         // Comparación ultra rápida solo de ramas/carpetas modificadas
         const changedEntries = await diffTreesFast(baseCommit.tree, targetCommit.tree);
@@ -1786,14 +1777,13 @@
           return;
         }
 
-        // Rastrear commits en el rango comparado
-        updateProgress(35, `Analizando commits asociados a ${changedEntries.length} archivo(s)...`);
+        // Rastrear mensajes de commits únicamente para los archivos que realmente cambiaron
+        updateProgress(35, `Analizando commits asociados a ${changedEntries.length} archivo(s) modificado(s)...`);
         await yieldUI();
 
-        const commitsList = await getCommitsInRange(compareStartOid, compareEndOid);
+        const commitsList = await getCommitsInRange(compareStartOid, resolvedTargetOid);
         const fileCommitsMap = {};
-        const branchTouchedFiles = new Set();
-        const changedMap = new Map(changedEntries.map(e => [e.filepath, e]));
+        const changedSet = new Set(changedEntries.map(e => e.filepath));
 
         for (let cIdx = 0; cIdx < commitsList.length; cIdx++) {
           const cInfo = commitsList[cIdx];
@@ -1809,24 +1799,22 @@
 
           const commitDiffs = await diffTreesFast(parentTree, cInfo.tree);
           for (const d of commitDiffs) {
-            branchTouchedFiles.add(d.filepath);
-            if (!fileCommitsMap[d.filepath]) fileCommitsMap[d.filepath] = [];
-            fileCommitsMap[d.filepath].push({
-              hash: cInfo.oid.slice(0, 7),
-              message: cInfo.message
-            });
+            if (changedSet.has(d.filepath)) {
+              if (!fileCommitsMap[d.filepath]) fileCommitsMap[d.filepath] = [];
+              fileCommitsMap[d.filepath].push({
+                hash: cInfo.oid.slice(0, 7),
+                message: cInfo.message
+              });
+            }
           }
         }
 
-        // Comparación exacta de árboles entre merge-base (o base) y compare, idéntica a `git diff --stat --summary <base>...<compare>`
-        const finalChangedEntries = changedEntries;
-
         // Generar diffs línea por línea de los archivos cambiados
-        for (let i = 0; i < finalChangedEntries.length; i++) {
-          const { filepath, oidA, oidB } = finalChangedEntries[i];
-          if (i % 3 === 0 || i === finalChangedEntries.length - 1) {
-            const pct = 55 + ((i + 1) / finalChangedEntries.length) * 45;
-            updateProgress(pct, `Calculando diff (${i + 1}/${finalChangedEntries.length}): ${filepath}`);
+        for (let i = 0; i < changedEntries.length; i++) {
+          const { filepath, oidA, oidB } = changedEntries[i];
+          if (i % 3 === 0 || i === changedEntries.length - 1) {
+            const pct = 55 + ((i + 1) / changedEntries.length) * 45;
+            updateProgress(pct, `Calculando diff (${i + 1}/${changedEntries.length}): ${filepath}`);
             await yieldUI();
           }
 
