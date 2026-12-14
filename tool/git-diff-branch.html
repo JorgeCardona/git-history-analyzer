@@ -959,26 +959,26 @@
       return `origin/${branchLabel}`;
     }
 
-    function formatGitCmd(context, baseLabel, targetLabel, sameBranch, baseBack = 0) {
+    function formatGitCmd(context, baseLabel, targetLabel, sameBranch, targetBack = 0) {
       if (sameBranch) {
         const originBase = ensureOriginPrefix(baseLabel);
         const originTarget = ensureOriginPrefix(targetLabel);
         return `git diff -U${context} ${originBase}..${originTarget}`;
       }
-      const originCompare = ensureOriginPrefix(targetLabel);
-      const headRef = baseBack > 0 ? `HEAD~${baseBack}` : 'HEAD';
-      return `git checkout ${baseLabel}; git diff -U${context} ${originCompare}...${headRef}`;
+      const originBase = ensureOriginPrefix(baseLabel);
+      const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
+      return `git checkout ${targetLabel}; git diff -U${context} ${originBase}...${headRef}`;
     }
 
-    function formatStatCmd(baseLabel, targetLabel, sameBranch, baseBack = 0) {
+    function formatStatCmd(baseLabel, targetLabel, sameBranch, targetBack = 0) {
       if (sameBranch) {
         const originBase = ensureOriginPrefix(baseLabel);
         const originTarget = ensureOriginPrefix(targetLabel);
         return `git diff --stat --summary ${originBase}..${originTarget}`;
       }
-      const originCompare = ensureOriginPrefix(targetLabel);
-      const headRef = baseBack > 0 ? `HEAD~${baseBack}` : 'HEAD';
-      return `git diff --stat --summary ${originCompare}...${headRef}`;
+      const originBase = ensureOriginPrefix(baseLabel);
+      const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
+      return `git diff --stat --summary ${originBase}...${headRef}`;
     }
 
     function updateCommandViewer() {
@@ -992,8 +992,8 @@
       const targetLabel = targetBack > 0 ? `${targetName}~${targetBack}` : targetName;
       const sameBranch = (baseName !== '<RamaBase>' && targetName !== '<RamaNueva>' && baseName === targetName);
 
-      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, sameBranch, baseBack);
-      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, sameBranch, baseBack);
+      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, sameBranch, targetBack);
+      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, sameBranch, targetBack);
     }
 
     baseInput.addEventListener('input', updateCommandViewer);
@@ -1734,21 +1734,21 @@
         updateProgress(5, `Resolviendo referencias (${baseLabel} vs ${targetLabel})...`);
         await yieldUI();
 
-        const rawLeftOid = refsMap[baseName];
-        const originRightCandidate = targetName.startsWith('origin/') ? targetName : `origin/${targetName}`;
-        const rawRightOid = (baseName === targetName)
-          ? refsMap[targetName]
-          : (refsMap[originRightCandidate] || refsMap[targetName]);
+        const originBaseCandidate = baseName.startsWith('origin/') ? baseName : `origin/${baseName}`;
+        const rawBaseOid = (baseName === targetName)
+          ? refsMap[baseName]
+          : (refsMap[originBaseCandidate] || refsMap[baseName]);
+        const rawTargetOid = refsMap[targetName];
 
-        if (!rawLeftOid) throw new Error(`La rama "${baseName}" no existe en este repositorio.`);
-        if (!rawRightOid) throw new Error(`La rama "${targetName}" no existe en este repositorio.`);
+        if (!rawBaseOid) throw new Error(`La rama base "${baseName}" no existe en este repositorio.`);
+        if (!rawTargetOid) throw new Error(`La rama compare "${targetName}" no existe en este repositorio.`);
 
-        const resolvedLeftOid = await walkBackCommits(rawLeftOid, baseBack, baseName);
-        const resolvedRightOid = await walkBackCommits(rawRightOid, targetBack, targetName);
+        const resolvedBaseOid = await walkBackCommits(rawBaseOid, baseBack, baseName);
+        const resolvedTargetOid = await walkBackCommits(rawTargetOid, targetBack, targetName);
 
-        if (resolvedLeftOid === resolvedRightOid) {
+        if (resolvedBaseOid === resolvedTargetOid) {
           hideProgress();
-          statusMsg.textContent = `ℹ️ Ambos puntos (${baseLabel} y ${targetLabel}) apuntan exactamente al mismo commit (${resolvedLeftOid.slice(0, 7)}).`;
+          statusMsg.textContent = `ℹ️ Ambos puntos (${baseLabel} y ${targetLabel}) apuntan exactamente al mismo commit (${resolvedBaseOid.slice(0, 7)}).`;
           btnCompare.disabled = false;
           return;
         }
@@ -1756,22 +1756,21 @@
         updateProgress(15, 'Buscando ancestro común entre ambas ramas...');
         await yieldUI();
 
-        let compareStartOid = resolvedLeftOid;
-        let compareEndOid = resolvedRightOid;
+        let compareStartOid = resolvedBaseOid;
+        const compareEndOid = resolvedTargetOid;
 
         if (baseName !== targetName) {
-          // Queremos comparar origin/<targetName>...HEAD (donde HEAD es <baseName>)
-          const mbOid = await findMergeBase(resolvedRightOid, resolvedLeftOid);
-          if (!mbOid || mbOid === resolvedLeftOid) {
-            compareStartOid = resolvedRightOid;
+          // Base = origin/<baseName> (izquierda), Compare = <targetName> / HEAD (derecha)
+          const mbOid = await findMergeBase(resolvedBaseOid, resolvedTargetOid);
+          if (!mbOid || mbOid === resolvedTargetOid) {
+            compareStartOid = resolvedBaseOid;
           } else {
             compareStartOid = mbOid;
           }
-          compareEndOid = resolvedLeftOid;
         }
 
-        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, baseBack);
-        cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName, baseBack);
+        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, targetBack);
+        cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName, targetBack);
 
         updateProgress(25, 'Comparando árboles de carpetas (ignorando directorios sin cambios)...');
         await yieldUI();
