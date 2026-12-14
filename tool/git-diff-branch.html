@@ -79,6 +79,20 @@
     button.btn-compare:hover { background: #2ea043; }
     button.btn-compare:disabled { background: #30363d; color: #8b949e; cursor: not-allowed; }
 
+    button.btn-export {
+      background: #8957e5;
+      color: white;
+      border: none;
+      padding: 11px 16px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: bold;
+    }
+    button.btn-export:hover { background: #a371f7; }
+    button.btn-export:disabled { background: #30363d; color: #8b949e; cursor: not-allowed; }
+
     .top-right-controls {
       display: flex;
       align-items: center;
@@ -675,7 +689,10 @@
       </div>
 
       <div class="field">
-        <button type="button" class="btn-compare" id="btnCompare" disabled style="width: 100%;">▶ 4. Compare Branches</button>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-compare" id="btnCompare" disabled style="flex: 2;">▶ 4. Compare Branches</button>
+          <button type="button" class="btn-export" id="btnExportReport" disabled style="flex: 1;" title="Export current comparison report as standalone HTML">📥 Export Report</button>
+        </div>
         <small id="btnCompareSmall" style="text-align: center;">Runs analysis between base and compare.</small>
       </div>
     </div>
@@ -739,6 +756,9 @@
         wordFilterPlaceholder: 'e.g. login, fix, function_name...',
         wordFilterSmall: 'Highlights matches in orange inside commits or files.',
         btnCompare: '▶ 4. Compare Branches',
+        btnExportReport: '📥 Export Report',
+        btnExportReportTitle: 'Export comparison report as standalone HTML file',
+        reportExportedStatus: (fname) => `📥 Report exported: ${fname}`,
         btnCompareSmall: 'Runs analysis between base branch and compare branch.',
         initialStatus: 'Click "📂 Browse Repository" to select your Git project folder.',
         repoReadyStatus: (name, count) => `✅ Repository "${name}" ready (${count} branches available). Select Base branch and Compare branch to compare.`,
@@ -793,6 +813,9 @@
         wordFilterPlaceholder: 'ej. login, fix, nombre_funcion...',
         wordFilterSmall: 'Resalta en naranja coincidencias en commits o archivos.',
         btnCompare: '▶ 4. Comparar Ramas',
+        btnExportReport: '📥 Exportar Reporte',
+        btnExportReportTitle: 'Exportar reporte de la comparación como archivo HTML autocontenido',
+        reportExportedStatus: (fname) => `📥 Reporte exportado: ${fname}`,
         btnCompareSmall: 'Ejecuta el análisis entre base branch y compare branch.',
         initialStatus: 'Haz clic en "📂 Explorar Repositorio" para seleccionar la carpeta de tu proyecto Git.',
         repoReadyStatus: (name, count) => `✅ Repositorio "${name}" listo (${count} ramas disponibles). Selecciona Base branch y Compare branch para comparar.`,
@@ -863,6 +886,8 @@
       document.getElementById('wordFilter').placeholder = t('wordFilterPlaceholder');
       document.getElementById('wordFilterSmall').innerHTML = t('wordFilterSmall');
       document.getElementById('btnCompare').innerHTML = t('btnCompare');
+      document.getElementById('btnExportReport').innerHTML = t('btnExportReport');
+      document.getElementById('btnExportReport').title = t('btnExportReportTitle');
       document.getElementById('btnCompareSmall').innerHTML = t('btnCompareSmall');
 
       document.getElementById('statSummaryTitle').innerHTML = t('statSummaryTitle');
@@ -886,6 +911,7 @@
     const fileFilterInput = document.getElementById('fileFilter');
     const wordFilterInput = document.getElementById('wordFilter');
     const btnCompare = document.getElementById('btnCompare');
+    const btnExportReport = document.getElementById('btnExportReport');
     const btnSelectRepo = document.getElementById('btnSelectRepo');
     const fallbackDirInput = document.getElementById('fallbackDirInput');
     const outputDiv = document.getElementById('consoleOutput');
@@ -1516,6 +1542,7 @@
       statSummaryBox.classList.add('collapsed');
       statSummaryToggle.textContent = '[▶ Maximizar]';
       statSummaryBody.innerHTML = '';
+      btnExportReport.disabled = true;
       hideProgress();
 
       refsMap = await loadAllRefs();
@@ -1685,6 +1712,7 @@
       statSummaryBox.classList.add('collapsed');
       statSummaryToggle.textContent = '[▶ Maximizar]';
       statSummaryBody.innerHTML = '';
+      btnExportReport.disabled = true;
 
       try {
         updateProgress(5, `Resolviendo referencias (${baseLabel} vs ${targetLabel})...`);
@@ -1957,9 +1985,11 @@
       outputDiv.innerHTML = '';
       if (lastComparedFiles.length === 0) {
         statSummaryBox.classList.remove('active');
+        btnExportReport.disabled = true;
         statusMsg.textContent = t('noDiffsStatus');
         return;
       }
+      btnExportReport.disabled = false;
 
       const rawFileQuery = fileFilterInput.value.trim().toLowerCase();
       const rawWordQuery = wordFilterInput.value.trim();
@@ -2258,6 +2288,162 @@
       outputDiv.appendChild(block);
     }
 
+
+
+    btnExportReport.addEventListener('click', () => {
+      if (!lastComparedFiles || lastComparedFiles.length === 0) return;
+
+      const repoName = activeRepoName.textContent || 'repo';
+      const baseLbl = lastBaseLabel || baseInput.value.trim() || 'base';
+      const targetLbl = lastTargetLabel || targetInput.value.trim() || 'compare';
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const safeRepo = repoName.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeBase = baseLbl.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeTarget = targetLbl.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fileName = `git-diff-report_${safeRepo}_${safeBase}_vs_${safeTarget}_${timestamp}.html`;
+
+      const styleTagContent = document.querySelector('style').innerHTML;
+      const cmd1 = escapeHtml(cmdViewer.textContent);
+      const cmd2 = escapeHtml(cmdStatViewer.textContent);
+      const statusHtml = escapeHtml(statusMsg.textContent);
+      const summaryHtml = statSummaryBody.innerHTML;
+      const filesOutputHtml = outputDiv.innerHTML;
+
+      const reportDoc = `<!DOCTYPE html>
+<html lang="${t('htmlLang')}">
+<head>
+  <meta charset="UTF-8">
+  <title>Git Diff Report - ${escapeHtml(repoName)} (${escapeHtml(baseLbl)} → ${escapeHtml(targetLbl)})</title>
+  <style>
+${styleTagContent}
+    .report-header {
+      background: #161b22;
+      border: 1px solid #30363d;
+      padding: 18px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+    }
+    .report-title {
+      font-size: 18px;
+      font-weight: bold;
+      color: #ff8c00;
+      margin-bottom: 6px;
+    }
+    .report-meta {
+      font-size: 12px;
+      color: #8b949e;
+      margin-bottom: 12px;
+    }
+    .report-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="report-header">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+      <div>
+        <div class="report-title">📊 Git Branch Diff Report — ${escapeHtml(repoName)}</div>
+        <div class="report-meta">base: <b>${escapeHtml(baseLbl)}</b> &nbsp;|&nbsp; compare: <b>${escapeHtml(targetLbl)}</b> &nbsp;|&nbsp; Generated: ${new Date().toLocaleString()}</div>
+      </div>
+      <div class="report-actions">
+        <button type="button" class="ft-btn" id="btnExpandAllReport">▼ Expand All</button>
+        <button type="button" class="ft-btn" id="btnCollapseAllReport">▶ Collapse All</button>
+      </div>
+    </div>
+    <div class="cmd-viewer">${cmd1}</div>
+    <div class="cmd-viewer cmd-viewer-sub">${cmd2}</div>
+    <div class="status">${statusHtml}</div>
+    <div class="stat-summary-box active collapsed" id="reportStatSummaryBox" style="margin-top: 12px;">
+      <div class="stat-summary-header" id="reportStatSummaryHeader" title="${escapeHtml(t('statSummaryHeaderTitle'))}">
+        <span>${escapeHtml(t('statSummaryTitle'))}</span>
+        <span class="state-label" id="reportStatSummaryToggle">${escapeHtml(t('maximize'))}</span>
+      </div>
+      <div class="stat-summary-body">${summaryHtml}</div>
+    </div>
+  </div>
+  <div id="consoleOutput">${filesOutputHtml}</div>
+  <script>
+    const repStatBox = document.getElementById('reportStatSummaryBox');
+    const repStatHeader = document.getElementById('reportStatSummaryHeader');
+    const repStatToggle = document.getElementById('reportStatSummaryToggle');
+    if (repStatHeader && repStatBox && repStatToggle) {
+      repStatHeader.addEventListener('click', () => {
+        const isCollapsed = repStatBox.classList.toggle('collapsed');
+        repStatToggle.textContent = isCollapsed ? '${t('maximize')}' : '${t('minimize')}';
+      });
+    }
+
+    document.querySelectorAll('.file-block').forEach(block => {
+      const header = block.querySelector('.file-header');
+      const stateLabel = block.querySelector('.state-label');
+      if (header && stateLabel) {
+        header.addEventListener('click', () => {
+          const isCollapsed = block.classList.toggle('collapsed');
+          stateLabel.textContent = isCollapsed ? '${t('maximize')}' : '${t('minimize')}';
+        });
+      }
+      let showContext = true, showUpdated = true, showAdded = true, showDeleted = true;
+      const allBtn = block.querySelector('.mode-btn[data-mode="all"]');
+      const ctxBtn = block.querySelector('.ctx-btn');
+      const updBtn = block.querySelector('.mode-btn[data-mode="updated"]');
+      const addBtn = block.querySelector('.mode-btn[data-mode="added"]');
+      const delBtn = block.querySelector('.mode-btn[data-mode="deleted"]');
+      const diffRows = block.querySelectorAll('.diff-row');
+      function updateFilter() {
+        if (ctxBtn) ctxBtn.classList.toggle('active', showContext);
+        if (updBtn) updBtn.classList.toggle('active', showUpdated);
+        if (addBtn) addBtn.classList.toggle('active', showAdded);
+        if (delBtn) delBtn.classList.toggle('active', showDeleted);
+        if (allBtn) allBtn.classList.toggle('active', showContext && showUpdated && showAdded && showDeleted);
+        const anyOn = showContext || showUpdated || showAdded || showDeleted;
+        diffRows.forEach(row => {
+          const kind = row.dataset.kind;
+          const isUpd = row.dataset.updated === '1';
+          if (kind === 'hunk') row.classList.toggle('hidden-by-filter', !anyOn);
+          else if (kind === 'ctx') row.classList.toggle('hidden-by-filter', !showContext);
+          else if (kind === 'add') row.classList.toggle('hidden-by-filter', !(showAdded || (isUpd && showUpdated)));
+          else if (kind === 'del') row.classList.toggle('hidden-by-filter', !(showDeleted || (isUpd && showUpdated)));
+        });
+      }
+      if (allBtn) allBtn.addEventListener('click', e => { e.stopPropagation(); const next = !(showContext && showUpdated && showAdded && showDeleted); showContext = showUpdated = showAdded = showDeleted = next; updateFilter(); });
+      if (ctxBtn) ctxBtn.addEventListener('click', e => { e.stopPropagation(); showContext = !showContext; updateFilter(); });
+      if (updBtn) updBtn.addEventListener('click', e => { e.stopPropagation(); showUpdated = !showUpdated; updateFilter(); });
+      if (addBtn) addBtn.addEventListener('click', e => { e.stopPropagation(); showAdded = !showAdded; updateFilter(); });
+      if (delBtn) delBtn.addEventListener('click', e => { e.stopPropagation(); showDeleted = !showDeleted; updateFilter(); });
+    });
+    document.getElementById('btnExpandAllReport').addEventListener('click', () => {
+      document.querySelectorAll('.file-block').forEach(b => {
+        b.classList.remove('collapsed');
+        const lbl = b.querySelector('.state-label');
+        if (lbl) lbl.textContent = '${t('minimize')}';
+      });
+    });
+    document.getElementById('btnCollapseAllReport').addEventListener('click', () => {
+      document.querySelectorAll('.file-block').forEach(b => {
+        b.classList.add('collapsed');
+        const lbl = b.querySelector('.state-label');
+        if (lbl) lbl.textContent = '${t('maximize')}';
+      });
+    });
+  <\/script>
+</body>
+</html>`;
+
+      const blob = new Blob([reportDoc], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      statusMsg.textContent = t('reportExportedStatus')(fileName);
+    });
 
     document.getElementById('btnSwapBranches').addEventListener('click', () => {
       const tmpBranch = baseInput.value;
