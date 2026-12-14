@@ -1036,8 +1036,31 @@
     }
 
     function setupBranchCombo(inputEl, dropdownEl, typeSelectEl) {
+      let activeIdx = -1;
+
+      function getSelectableItems() {
+        return Array.from(dropdownEl.querySelectorAll('.combo-item'));
+      }
+
+      function highlightActiveItem(items) {
+        items.forEach((el, idx) => {
+          const selected = idx === activeIdx;
+          el.style.background = selected ? '#1f6feb' : '';
+          el.style.color = selected ? '#ffffff' : '';
+          const tag = el.querySelector('.combo-tag');
+          if (tag) {
+            tag.style.background = selected ? 'rgba(255,255,255,0.2)' : '';
+            tag.style.color = selected ? '#fff' : '';
+          }
+          if (selected) {
+            el.scrollIntoView({ block: 'nearest' });
+          }
+        });
+      }
+
       function renderOptions(filterQuery = '') {
         dropdownEl.innerHTML = '';
+        activeIdx = -1;
         const sourceList = getBranchesBySource(typeSelectEl ? typeSelectEl.value : 'remote');
         const q = filterQuery.trim().toLowerCase();
         const filtered = q
@@ -1051,15 +1074,22 @@
 
         const fragment = document.createDocumentFragment();
         const maxRender = 300;
-        filtered.slice(0, maxRender).forEach(item => {
+        filtered.slice(0, maxRender).forEach((item, idx) => {
           const div = document.createElement('div');
           div.className = 'combo-item';
+          div.dataset.branchName = item.name;
           div.innerHTML = `<span>${escapeHtml(item.name)}</span><span class="combo-tag">${item.type}</span>`;
           div.addEventListener('mousedown', (e) => {
             e.preventDefault();
             inputEl.value = item.name;
             dropdownEl.classList.remove('open');
+            activeIdx = -1;
             updateCommandViewer();
+          });
+          div.addEventListener('mouseenter', () => {
+            const selectable = getSelectableItems();
+            activeIdx = idx;
+            highlightActiveItem(selectable);
           });
           fragment.appendChild(div);
         });
@@ -1076,13 +1106,13 @@
 
       inputEl.addEventListener('focus', () => {
         if (inputEl.disabled) return;
-        renderOptions('');
+        renderOptions(inputEl.value);
         dropdownEl.classList.add('open');
       });
 
       inputEl.addEventListener('click', () => {
         if (inputEl.disabled) return;
-        renderOptions('');
+        renderOptions(inputEl.value);
         dropdownEl.classList.add('open');
       });
 
@@ -1091,8 +1121,42 @@
         dropdownEl.classList.add('open');
       });
 
+      inputEl.addEventListener('keydown', (e) => {
+        if (inputEl.disabled) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          if (!dropdownEl.classList.contains('open')) {
+            renderOptions(inputEl.value);
+            dropdownEl.classList.add('open');
+          }
+          const items = getSelectableItems();
+          if (items.length === 0) return;
+          e.preventDefault();
+          if (e.key === 'ArrowDown') {
+            activeIdx = (activeIdx + 1) % items.length;
+          } else {
+            activeIdx = activeIdx <= 0 ? items.length - 1 : activeIdx - 1;
+          }
+          highlightActiveItem(items);
+        } else if (e.key === 'Enter' && dropdownEl.classList.contains('open')) {
+          const items = getSelectableItems();
+          if (activeIdx >= 0 && activeIdx < items.length) {
+            e.preventDefault();
+            inputEl.value = items[activeIdx].dataset.branchName || '';
+            dropdownEl.classList.remove('open');
+            activeIdx = -1;
+            updateCommandViewer();
+          }
+        } else if (e.key === 'Escape') {
+          dropdownEl.classList.remove('open');
+          activeIdx = -1;
+        }
+      });
+
       inputEl.addEventListener('blur', () => {
-        setTimeout(() => dropdownEl.classList.remove('open'), 150);
+        setTimeout(() => {
+          dropdownEl.classList.remove('open');
+          activeIdx = -1;
+        }, 150);
       });
     }
 
