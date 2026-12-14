@@ -965,9 +965,9 @@
         const originTarget = ensureOriginPrefix(targetLabel);
         return `git diff -U${context} ${originBase}..${originTarget}`;
       }
-      const originBase = ensureOriginPrefix(baseLabel);
+      const originCompare = ensureOriginPrefix(targetLabel);
       const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
-      return `git checkout ${targetLabel}; git diff -U${context} ${originBase}...${headRef}`;
+      return `git checkout ${baseLabel}; git diff -U${context} ${originCompare}...${headRef}`;
     }
 
     function formatStatCmd(baseLabel, targetLabel, sameBranch, targetBack = 0) {
@@ -976,9 +976,9 @@
         const originTarget = ensureOriginPrefix(targetLabel);
         return `git diff --stat --summary ${originBase}..${originTarget}`;
       }
-      const originBase = ensureOriginPrefix(baseLabel);
+      const originCompare = ensureOriginPrefix(targetLabel);
       const headRef = targetBack > 0 ? `HEAD~${targetBack}` : 'HEAD';
-      return `git diff --stat --summary ${originBase}...${headRef}`;
+      return `git diff --stat --summary ${originCompare}...${headRef}`;
     }
 
     function updateCommandViewer() {
