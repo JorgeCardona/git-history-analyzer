@@ -698,8 +698,8 @@
     </div>
 
     <!-- VISOR DE COMANDO Y BARRA DE PROGRESO -->
-    <div class="cmd-viewer" id="cmdViewer">git diff -U5 &lt;base&gt;...&lt;compare&gt;</div>
-    <div class="cmd-viewer cmd-viewer-sub" id="cmdStatViewer">git diff --stat --summary &lt;base&gt;</div>
+    <div class="cmd-viewer" id="cmdViewer">git checkout origin/&lt;base&gt;; git diff -U5 origin/&lt;base&gt;...&lt;compare&gt;</div>
+    <div class="cmd-viewer cmd-viewer-sub" id="cmdStatViewer">git diff --stat --summary origin/&lt;compare&gt;...HEAD</div>
 
     <div class="progress-container" id="progressContainer">
       <div class="progress-header">
@@ -941,6 +941,7 @@
     let allBranchItems = [];
     let packIndexes = [];
     let lastComparedFiles = [];
+    let lastStatItems = [];
 
     // CACHÉS EN MEMORIA PARA MÁXIMA VELOCIDAD
     const objectCache = new Map();
@@ -949,35 +950,48 @@
 
     const yieldUI = () => new Promise(resolve => setTimeout(resolve, 0));
 
-    function formatGitCmd(context, baseLabel, targetLabel, sameBranch, useTwoDots = false) {
-      if (sameBranch) {
-        return `git diff -U${context} ${baseLabel}..${targetLabel}`;
+    function ensureOriginPrefix(branchOrLabel) {
+      if (!branchOrLabel) return branchOrLabel;
+      if (branchOrLabel === 'HEAD' || branchOrLabel.startsWith('HEAD~') || branchOrLabel.startsWith('origin/')) {
+        return branchOrLabel;
       }
-      const sep = useTwoDots ? '..' : '...';
-      return `git checkout ${baseLabel}; git diff -U${context} ${baseLabel}${sep}${targetLabel}`;
+      return `origin/${branchOrLabel}`;
     }
 
-    function formatStatCmd(baseLabel, targetLabel, sameBranch, useTwoDots = false) {
-      if (sameBranch) {
-        return `git diff --stat --summary ${baseLabel}..${targetLabel}`;
+    function resolveRefWithOriginFallback(branchName) {
+      if (!branchName) return null;
+      if (refsMap[branchName]) return refsMap[branchName];
+      const withOrigin = ensureOriginPrefix(branchName);
+      if (refsMap[withOrigin]) return refsMap[withOrigin];
+      if (branchName.startsWith('origin/')) {
+        const withoutOrigin = branchName.slice('origin/'.length);
+        if (refsMap[withoutOrigin]) return refsMap[withoutOrigin];
       }
-      const sep = useTwoDots ? '..' : '...';
-      return `git diff --stat --summary ${baseLabel}${sep}${targetLabel}`;
+      return null;
+    }
+
+    function formatGitCmd(context, baseLabel, targetLabel) {
+      const originBase = ensureOriginPrefix(baseLabel);
+      return `git checkout ${originBase}; git diff -U${context} ${originBase}...${targetLabel}`;
+    }
+
+    function formatStatCmd(targetLabel) {
+      const originTarget = ensureOriginPrefix(targetLabel);
+      return `git diff --stat --summary ${originTarget}...HEAD`;
     }
 
     function updateCommandViewer() {
-      const baseName = baseInput.value.trim() || '<RamaBase>';
-      const targetName = targetInput.value.trim() || '<RamaNueva>';
+      const baseName = baseInput.value.trim() || '<base>';
+      const targetName = targetInput.value.trim() || '<compare>';
       const baseBack = Math.max(0, parseInt(baseBackInput.value, 10) || 0);
       const targetBack = Math.max(0, parseInt(targetBackInput.value, 10) || 0);
       const context = Math.max(0, parseInt(contextLinesInput.value, 10) || 5);
 
       const baseLabel = baseBack > 0 ? `${baseName}~${baseBack}` : baseName;
       const targetLabel = targetBack > 0 ? `${targetName}~${targetBack}` : targetName;
-      const sameBranch = (baseName !== '<RamaBase>' && targetName !== '<RamaNueva>' && baseName === targetName);
 
-      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, sameBranch, false);
-      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, sameBranch, false);
+      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel);
+      cmdStatViewer.textContent = formatStatCmd(targetLabel);
     }
 
     baseInput.addEventListener('input', updateCommandViewer);
@@ -1525,6 +1539,53 @@
       return changesOut;
     }
 
+    async function computeThreeDotDiffItems(startOid, endOid, context, fileCommitsMap = {}, onProgress = null) {
+      const startCommit = await getCommitInfo(startOid);
+      const endCommit = await getCommitInfo(endOid);
+      const changedEntries = await diffTreesFast(startCommit.tree, endCommit.tree);
+      changedEntries.sort((a, b) => a.filepath.localeCompare(b.filepath));
+
+      const resultItems = [];
+      for (let i = 0; i < changedEntries.length; i++) {
+        const { filepath, oidA, oidB } = changedEntries[i];
+        if (onProgress && (i % 3 === 0 || i === changedEntries.length - 1)) {
+          await onProgress(i, changedEntries.length, filepath);
+        }
+
+        let textA = '';
+        let textB = '';
+        let changeType = 'modified';
+
+        if (!oidA && oidB) changeType = 'added';
+        else if (oidA && !oidB) changeType = 'deleted';
+
+        if (oidA) {
+          const objA = await readGitObject(oidA);
+          textA = new TextDecoder().decode(objA.data);
+        }
+        if (oidB) {
+          const objB = await readGitObject(oidB);
+          textB = new TextDecoder().decode(objB.data);
+        }
+
+        if (textA.includes('\u0000') || textB.includes('\u0000')) continue;
+
+        const patch = window.Diff.createPatch(filepath, textA, textB, '', '', { context });
+        const lines = patch.split('\n').slice(4);
+        if (lines.length === 0 || (lines.length === 1 && lines[0] === '')) continue;
+
+        resultItems.push({
+          filepath,
+          changeType,
+          textA,
+          textB,
+          lines,
+          commits: fileCommitsMap[filepath] || []
+        });
+      }
+      return resultItems;
+    }
+
     // =========================================================================
     // ACTIVACIÓN DE REPOSITORIO
     // =========================================================================
@@ -1704,10 +1765,12 @@
 
       const baseLabel = baseBack > 0 ? `${baseName}~${baseBack}` : baseName;
       const targetLabel = targetBack > 0 ? `${targetName}~${targetBack}` : targetName;
+      const originBaseLabel = ensureOriginPrefix(baseLabel);
 
       btnCompare.disabled = true;
       outputDiv.innerHTML = '';
       lastComparedFiles = [];
+      lastStatItems = [];
       statSummaryBox.classList.remove('active');
       statSummaryBox.classList.add('collapsed');
       statSummaryToggle.textContent = '[▶ Maximizar]';
@@ -1715,49 +1778,34 @@
       btnExportReport.disabled = true;
 
       try {
-        updateProgress(5, `Resolviendo referencias (${baseLabel} vs ${targetLabel})...`);
+        updateProgress(5, `Resolviendo referencias (${originBaseLabel} vs ${targetLabel})...`);
         await yieldUI();
 
-        const rawBaseOid = refsMap[baseName];
-        const rawTargetOid = refsMap[targetName];
-        if (!rawBaseOid) throw new Error(`La rama base "${baseName}" no existe en este repositorio.`);
+        const rawBaseOid = resolveRefWithOriginFallback(baseName);
+        const rawTargetOid = refsMap[targetName] || resolveRefWithOriginFallback(targetName);
+        const rawHeadOid = refsMap['HEAD'];
+        if (!rawBaseOid) throw new Error(`La rama base "${ensureOriginPrefix(baseName)}" (o "${baseName}") no existe en este repositorio.`);
         if (!rawTargetOid) throw new Error(`La rama destino "${targetName}" no existe en este repositorio.`);
+        if (!rawHeadOid) throw new Error('No se encontró HEAD en este repositorio.');
 
-        const resolvedBaseOid = await walkBackCommits(rawBaseOid, baseBack, baseName);
-        const resolvedTargetOid = await walkBackCommits(rawTargetOid, targetBack, targetName);
+        const resolvedBaseOid = await walkBackCommits(rawBaseOid, baseBack, originBaseLabel);
+        const resolvedTargetOid = await walkBackCommits(rawTargetOid, targetBack, targetLabel);
+
+        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel);
+        cmdStatViewer.textContent = formatStatCmd(targetLabel);
 
         if (resolvedBaseOid === resolvedTargetOid) {
           hideProgress();
-          statusMsg.textContent = `ℹ️ Ambos puntos (${baseLabel} y ${targetLabel}) apuntan exactamente al mismo commit (${resolvedBaseOid.slice(0, 7)}).`;
+          statusMsg.textContent = `ℹ️ Ambos puntos (${originBaseLabel} y ${targetLabel}) apuntan exactamente al mismo commit (${resolvedBaseOid.slice(0, 7)}).`;
           btnCompare.disabled = false;
           return;
         }
 
-        updateProgress(15, 'Buscando ancestro común entre ambas ramas...');
+        updateProgress(15, `Buscando ancestro común entre ${originBaseLabel} y ${targetLabel}...`);
         await yieldUI();
 
-        let compareStartOid = resolvedBaseOid;
-        let useTwoDots = (baseName === targetName);
-
-        if (baseName !== targetName) {
-          const mbOid = await findMergeBase(resolvedBaseOid, resolvedTargetOid);
-          if (!mbOid) {
-            // Ramas sin ancestro común (historias independientes): comparar base..compare directamente
-            compareStartOid = resolvedBaseOid;
-            useTwoDots = true;
-          } else if (mbOid === resolvedTargetOid) {
-            // Compare branch ya está contenida/mergeada en Base branch: usar base..compare directo para no dar 0 cambios
-            compareStartOid = resolvedBaseOid;
-            useTwoDots = true;
-          } else {
-            // Divergencia normal con ancestro común: usar base...compare (merge-base..compare)
-            compareStartOid = mbOid;
-            useTwoDots = false;
-          }
-        }
-
-        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, useTwoDots);
-        cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName, useTwoDots);
+        const mbOid = await findMergeBase(resolvedBaseOid, resolvedTargetOid);
+        const compareStartOid = mbOid || resolvedBaseOid;
 
         updateProgress(25, 'Comparando árboles de carpetas (ignorando directorios sin cambios)...');
         await yieldUI();
@@ -1809,50 +1857,45 @@
           }
         }
 
-        // Generar diffs línea por línea de los archivos cambiados
-        for (let i = 0; i < changedEntries.length; i++) {
-          const { filepath, oidA, oidB } = changedEntries[i];
-          if (i % 3 === 0 || i === changedEntries.length - 1) {
-            const pct = 55 + ((i + 1) / changedEntries.length) * 45;
-            updateProgress(pct, `Calculando diff (${i + 1}/${changedEntries.length}): ${filepath}`);
+        lastComparedFiles = await computeThreeDotDiffItems(
+          compareStartOid,
+          resolvedTargetOid,
+          context,
+          fileCommitsMap,
+          async (i, total, filepath) => {
+            const pct = 55 + ((i + 1) / total) * 25;
+            updateProgress(pct, `Calculando diff (${i + 1}/${total}): ${filepath}`);
             await yieldUI();
           }
+        );
 
-          let textA = '';
-          let textB = '';
-          let changeType = 'modified';
+        updateProgress(80, `Calculando ${formatStatCmd(targetLabel)}...`);
+        await yieldUI();
 
-          if (!oidA && oidB) changeType = 'added';
-          else if (oidA && !oidB) changeType = 'deleted';
+        const rawOriginTargetOid = resolveRefWithOriginFallback(targetName) || rawTargetOid;
+        const resolvedOriginTargetOid = await walkBackCommits(rawOriginTargetOid, targetBack, ensureOriginPrefix(targetLabel));
 
-          if (oidA) {
-            const objA = await readGitObject(oidA);
-            textA = new TextDecoder().decode(objA.data);
-          }
-          if (oidB) {
-            const objB = await readGitObject(oidB);
-            textB = new TextDecoder().decode(objB.data);
-          }
-
-          if (textA.includes('\u0000') || textB.includes('\u0000')) continue;
-
-          const patch = window.Diff.createPatch(filepath, textA, textB, '', '', { context });
-          const lines = patch.split('\n').slice(4);
-          if (lines.length === 0 || (lines.length === 1 && lines[0] === '')) continue;
-
-          lastComparedFiles.push({
-            filepath,
-            changeType,
-            textA,
-            textB,
-            lines,
-            commits: fileCommitsMap[filepath] || []
-          });
+        if (resolvedOriginTargetOid === rawHeadOid) {
+          lastStatItems = [...lastComparedFiles];
+        } else {
+          const mbStat = await findMergeBase(resolvedOriginTargetOid, rawHeadOid);
+          const statStartOid = mbStat || resolvedOriginTargetOid;
+          lastStatItems = await computeThreeDotDiffItems(
+            statStartOid,
+            rawHeadOid,
+            context,
+            {},
+            async (i, total, filepath) => {
+              const pct = 80 + ((i + 1) / total) * 20;
+              updateProgress(pct, `Calculando --stat --summary (${i + 1}/${total}): ${filepath}`);
+              await yieldUI();
+            }
+          );
         }
 
         updateProgress(100, '¡Comparación finalizada!');
         setTimeout(hideProgress, 800);
-        applyFiltersAndRender(baseLabel, targetLabel);
+        applyFiltersAndRender(originBaseLabel, targetLabel);
 
       } catch (err) {
         hideProgress();
@@ -1995,6 +2038,23 @@
       const rawWordQuery = wordFilterInput.value.trim();
       const wordQueryLower = rawWordQuery.toLowerCase();
 
+      const filterByQuery = (arr) => arr.filter(item => {
+        const lowerPath = item.filepath.toLowerCase();
+        const fileNameOnly = lowerPath.split('/').pop();
+        if (rawFileQuery) {
+          const matchesEnd = lowerPath.endsWith(rawFileQuery) || fileNameOnly.endsWith(rawFileQuery);
+          const matchesPartial = lowerPath.includes(rawFileQuery);
+          if (!matchesEnd && !matchesPartial) return false;
+        }
+        if (wordQueryLower) {
+          const inCommits = item.commits.some(c => c.message.toLowerCase().includes(wordQueryLower));
+          const inDiffLines = item.lines.some(l => l.toLowerCase().includes(wordQueryLower));
+          const inFullFiles = item.textA.toLowerCase().includes(wordQueryLower) || item.textB.toLowerCase().includes(wordQueryLower);
+          if (!inCommits && !inDiffLines && !inFullFiles) return false;
+        }
+        return true;
+      });
+
       const shownItems = [];
 
       for (const item of lastComparedFiles) {
@@ -2021,7 +2081,7 @@
         renderFileBlock(item, rawWordQuery, matchedInContent);
       }
 
-      renderStatSummary(shownItems);
+      renderStatSummary(filterByQuery(lastStatItems));
 
       const rangeNote = (baseLabel && targetLabel) ? ` (${baseLabel} → ${targetLabel})` : '';
       statusMsg.textContent = t('showingStatus')(shownItems.length, lastComparedFiles.length, rangeNote);
