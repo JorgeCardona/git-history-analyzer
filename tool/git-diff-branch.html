@@ -632,7 +632,15 @@
         <div class="card-desc" id="baseCardDesc">Base branch you are comparing against (e.g. <code>origin/development</code> or <code>main</code>).</div>
         
         <div class="field">
-          <label for="baseBranch" id="baseBranchLabel">base:</label>
+          <label for="baseBranchType" id="baseBranchTypeLabel">Branch source:</label>
+          <select id="baseBranchType" disabled>
+            <option value="remote" selected>Remote Branch</option>
+            <option value="local">Local Branch</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="baseBranch" id="baseBranchLabel">Base branch Name:</label>
           <div class="combo-wrapper" id="baseCombo">
             <input type="text" class="combo-input" id="baseBranch" placeholder="Click to list or type to search..." autocomplete="off" disabled>
             <span class="combo-arrow">▼</span>
@@ -652,7 +660,15 @@
         <div class="card-desc" id="compareCardDesc">Branch with your changes to compare against base (e.g. <code>HEAD</code> or your feature branch).</div>
         
         <div class="field">
-          <label for="targetBranch" id="targetBranchLabel">compare:</label>
+          <label for="targetBranchType" id="targetBranchTypeLabel">Branch source:</label>
+          <select id="targetBranchType" disabled>
+            <option value="remote" selected>Remote Branch</option>
+            <option value="local">Local Branch</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="targetBranch" id="targetBranchLabel">Compare branch Name:</label>
           <div class="combo-wrapper" id="targetCombo">
             <input type="text" class="combo-input" id="targetBranch" placeholder="Click to list or type to search..." autocomplete="off" disabled>
             <span class="combo-arrow">▼</span>
@@ -698,8 +714,8 @@
     </div>
 
     <!-- VISOR DE COMANDO Y BARRA DE PROGRESO -->
-    <div class="cmd-viewer" id="cmdViewer">git checkout &lt;compare&gt;; git diff -U5 origin/&lt;base&gt;...HEAD</div>
-    <div class="cmd-viewer cmd-viewer-sub" id="cmdStatViewer">git diff --stat --summary origin/&lt;base&gt;...HEAD</div>
+    <div class="cmd-viewer" id="cmdViewer">git diff -U5 &lt;base&gt;...&lt;compare&gt;</div>
+    <div class="cmd-viewer cmd-viewer-sub" id="cmdStatViewer">git diff --stat --summary &lt;base&gt;</div>
 
     <div class="progress-container" id="progressContainer">
       <div class="progress-header">
@@ -737,12 +753,12 @@
         compareSectionHeader: 'Compare changes',
         baseCardHeader: '2. Base branch',
         baseCardDesc: 'Base branch you are comparing against (e.g. <code>origin/development</code> or <code>main</code>).',
-        baseBranchLabel: 'Base branch:',
+        baseBranchLabel: 'Base branch Name:',
         baseBackLabel: 'Commits back in base branch (0 = latest, 2 = 2 commits ago):',
         baseBackSmall: 'Leave <b>0</b> to use the latest commit of this branch.',
         compareCardHeader: '3. Compare branch &nbsp;← ...',
         compareCardDesc: 'Compare branch with your changes to compare against base (e.g. <code>HEAD</code> or your feature branch).',
-        targetBranchLabel: 'Compare branch:',
+        targetBranchLabel: 'Compare branch Name:',
         targetBackLabel: 'Commits back in compare branch (0 = latest, 2 = 2 commits ago):',
         targetBackSmall: 'You can pick the same branch on both sides with different numbers to view history.',
         branchPlaceholder: 'Click to list or type to search...',
@@ -794,12 +810,12 @@
         compareSectionHeader: 'Compare changes',
         baseCardHeader: '2. Base branch',
         baseCardDesc: 'Rama base contra la cual comparas (ej. <code>origin/development</code> o <code>main</code>).',
-        baseBranchLabel: 'Base branch:',
+        baseBranchLabel: 'Base branch Name:',
         baseBackLabel: 'Commits atrás en base branch (0 = último, 2 = hace 2 commits):',
         baseBackSmall: 'Deja <b>0</b> para usar el commit más reciente de esta rama.',
         compareCardHeader: '3. Compare branch &nbsp;← ...',
         compareCardDesc: 'Rama de comparación con tus cambios contra base (ej. <code>HEAD</code> o tu rama de trabajo).',
-        targetBranchLabel: 'Compare branch:',
+        targetBranchLabel: 'Compare branch Name:',
         targetBackLabel: 'Commits atrás en compare branch (0 = último, 2 = hace 2 commits):',
         targetBackSmall: 'Puedes elegir la misma rama en ambos lados con distinto número para ver historial.',
         branchPlaceholder: 'Haz clic para listar o escribe para buscar...',
@@ -901,6 +917,8 @@
     }
 
     const statusMsg = document.getElementById('statusMsg');
+    const baseTypeSelect = document.getElementById('baseBranchType');
+    const targetTypeSelect = document.getElementById('targetBranchType');
     const baseInput = document.getElementById('baseBranch');
     const targetInput = document.getElementById('targetBranch');
     const baseDropdown = document.getElementById('baseDropdown');
@@ -949,49 +967,45 @@
 
     const yieldUI = () => new Promise(resolve => setTimeout(resolve, 0));
 
-    function resolveEffectiveBaseRef(baseLabel) {
-      if (!baseLabel) return baseLabel;
-      if (baseLabel === 'HEAD' || baseLabel.startsWith('HEAD~') || baseLabel.startsWith('origin/')) {
-        return baseLabel;
+    function formatGitCmd(context, baseLabel, targetLabel, sameBranch, useTwoDots = false) {
+      if (sameBranch) {
+        return `git diff -U${context} ${baseLabel}..${targetLabel}`;
       }
-      return `origin/${baseLabel}`;
+      const sep = useTwoDots ? '..' : '...';
+      return `git checkout ${baseLabel}; git diff -U${context} ${baseLabel}${sep}${targetLabel}`;
     }
 
-    function resolveBaseOidSmart(baseName) {
-      if (refsMap[baseName]) return refsMap[baseName];
-      const withOrigin = resolveEffectiveBaseRef(baseName);
-      if (refsMap[withOrigin]) return refsMap[withOrigin];
-      if (baseName.startsWith('origin/')) {
-        const plain = baseName.slice('origin/'.length);
-        if (refsMap[plain]) return refsMap[plain];
+    function formatStatCmd(baseLabel, targetLabel, sameBranch, useTwoDots = false) {
+      if (sameBranch) {
+        return `git diff --stat --summary ${baseLabel}..${targetLabel}`;
       }
-      return null;
-    }
-
-    function formatGitCmd(context, baseLabel, targetLabel) {
-      const effectiveBase = resolveEffectiveBaseRef(baseLabel);
-      return `git checkout ${targetLabel}; git diff -U${context} ${effectiveBase}...HEAD`;
-    }
-
-    function formatStatCmd(baseLabel, targetLabel) {
-      const effectiveBase = resolveEffectiveBaseRef(baseLabel);
-      return `git diff --stat --summary ${effectiveBase}...HEAD`;
+      const sep = useTwoDots ? '..' : '...';
+      return `git diff --stat --summary ${baseLabel}${sep}${targetLabel}`;
     }
 
     function updateCommandViewer() {
-      const baseName = baseInput.value.trim() || '<base>';
-      const targetName = targetInput.value.trim() || '<compare>';
+      const baseName = baseInput.value.trim() || '<RamaBase>';
+      const targetName = targetInput.value.trim() || '<RamaNueva>';
       const baseBack = Math.max(0, parseInt(baseBackInput.value, 10) || 0);
       const targetBack = Math.max(0, parseInt(targetBackInput.value, 10) || 0);
       const context = Math.max(0, parseInt(contextLinesInput.value, 10) || 5);
 
       const baseLabel = baseBack > 0 ? `${baseName}~${baseBack}` : baseName;
       const targetLabel = targetBack > 0 ? `${targetName}~${targetBack}` : targetName;
+      const sameBranch = (baseName !== '<RamaBase>' && targetName !== '<RamaNueva>' && baseName === targetName);
 
-      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel);
-      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel);
+      cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, sameBranch, false);
+      cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, sameBranch, false);
     }
 
+    baseTypeSelect.addEventListener('change', () => {
+      baseInput.value = '';
+      updateCommandViewer();
+    });
+    targetTypeSelect.addEventListener('change', () => {
+      targetInput.value = '';
+      updateCommandViewer();
+    });
     baseInput.addEventListener('input', updateCommandViewer);
     targetInput.addEventListener('input', updateCommandViewer);
     baseBackInput.addEventListener('input', updateCommandViewer);
@@ -1016,13 +1030,19 @@
     // =========================================================================
     // DESPLEGABLE PERSONALIZADO CON BUSCADOR DE RAMAS
     // =========================================================================
-    function setupBranchCombo(inputEl, dropdownEl) {
+    function getBranchesBySource(sourceMode) {
+      const targetType = sourceMode === 'local' ? 'local' : 'remota';
+      return allBranchItems.filter(b => b.type === targetType);
+    }
+
+    function setupBranchCombo(inputEl, dropdownEl, typeSelectEl) {
       function renderOptions(filterQuery = '') {
         dropdownEl.innerHTML = '';
+        const sourceList = getBranchesBySource(typeSelectEl ? typeSelectEl.value : 'remote');
         const q = filterQuery.trim().toLowerCase();
         const filtered = q
-          ? allBranchItems.filter(b => b.name.toLowerCase().includes(q))
-          : allBranchItems;
+          ? sourceList.filter(b => b.name.toLowerCase().includes(q))
+          : sourceList;
 
         if (filtered.length === 0) {
           dropdownEl.innerHTML = `<div class="combo-empty">${escapeHtml(t('noMatchingBranches'))}</div>`;
@@ -1076,8 +1096,8 @@
       });
     }
 
-    setupBranchCombo(baseInput, baseDropdown);
-    setupBranchCombo(targetInput, targetDropdown);
+    setupBranchCombo(baseInput, baseDropdown, baseTypeSelect);
+    setupBranchCombo(targetInput, targetDropdown, targetTypeSelect);
 
     // =========================================================================
     // CAPA DE LECTURA NATIVA (.git)
@@ -1568,26 +1588,37 @@
         cleanToFull['HEAD'] = refsMap['HEAD'];
       }
 
+      const localRefs = {};
+      const remoteRefs = {};
+
       for (const fullRef of Object.keys(refsMap).sort()) {
         if (fullRef.startsWith('refs/heads/')) {
           const shortName = fullRef.replace('refs/heads/', '');
-          items.push({ name: shortName, type: 'local' });
-          cleanToFull[shortName] = refsMap[fullRef];
+          items.push({ name: shortName, type: 'local', fullRef });
+          localRefs[shortName] = refsMap[fullRef];
+          if (!cleanToFull[shortName]) cleanToFull[shortName] = refsMap[fullRef];
         } else if (fullRef.startsWith('refs/remotes/')) {
           const shortName = fullRef.replace('refs/remotes/', '');
-          items.push({ name: shortName, type: 'remota' });
+          items.push({ name: shortName, type: 'remota', fullRef });
+          remoteRefs[shortName] = refsMap[fullRef];
           cleanToFull[shortName] = refsMap[fullRef];
         }
       }
 
+      window.__branchSources = { local: localRefs, remote: remoteRefs };
+
       refsMap = cleanToFull;
       allBranchItems = items;
 
+      baseTypeSelect.value = 'remote';
+      targetTypeSelect.value = 'remote';
       baseInput.value = '';
       targetInput.value = '';
       baseBackInput.value = '0';
       targetBackInput.value = '0';
 
+      baseTypeSelect.disabled = false;
+      targetTypeSelect.disabled = false;
       baseInput.disabled = false;
       targetInput.disabled = false;
       baseBackInput.disabled = false;
@@ -1716,7 +1747,6 @@
 
       const baseLabel = baseBack > 0 ? `${baseName}~${baseBack}` : baseName;
       const targetLabel = targetBack > 0 ? `${targetName}~${targetBack}` : targetName;
-      const effectiveBaseLabel = resolveEffectiveBaseRef(baseLabel);
 
       btnCompare.disabled = true;
       outputDiv.innerHTML = '';
@@ -1728,57 +1758,71 @@
       btnExportReport.disabled = true;
 
       try {
-        updateProgress(5, `Tomando "${targetLabel}" como HEAD y resolviendo "${effectiveBaseLabel}"...`);
+        updateProgress(5, `Resolviendo referencias en orden inverso (${targetLabel} como base vs ${baseLabel})...`);
         await yieldUI();
 
-        const rawTargetAsHeadOid = refsMap[targetName];
-        const rawBaseOid = resolveBaseOidSmart(baseName);
-        if (!rawTargetAsHeadOid) throw new Error(`La rama compare "${targetName}" no existe en este repositorio.`);
-        if (!rawBaseOid) throw new Error(`La rama base "${resolveEffectiveBaseRef(baseName)}" (o "${baseName}") no existe en este repositorio.`);
+        const srcStore = window.__branchSources || { local: refsMap, remote: refsMap };
+        const basePool = baseTypeSelect.value === 'local' ? srcStore.local : srcStore.remote;
+        const targetPool = targetTypeSelect.value === 'local' ? srcStore.local : srcStore.remote;
 
-        // Primero se toma la rama compare como HEAD y se caminan pasos atrás si aplica
-        const resolvedCompareHeadOid = await walkBackCommits(rawTargetAsHeadOid, targetBack, `${targetLabel} (HEAD)`);
-        const resolvedBaseOid = await walkBackCommits(rawBaseOid, baseBack, effectiveBaseLabel);
+        const rawBaseOid = basePool[baseName] || refsMap[baseName];
+        const rawTargetOid = targetPool[targetName] || refsMap[targetName];
+        if (!rawBaseOid) throw new Error(`La rama "${baseName}" no existe en ${baseTypeSelect.value === 'local' ? 'Local Branch' : 'Remote Branch'}.`);
+        if (!rawTargetOid) throw new Error(`La rama "${targetName}" no existe en ${targetTypeSelect.value === 'local' ? 'Local Branch' : 'Remote Branch'}.`);
 
-        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel);
-        cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel);
+        // Orden inverso: compare actúa como referencia base y base actúa como destino
+        const resolvedCompareRefOid = await walkBackCommits(rawTargetOid, targetBack, targetLabel);
+        const resolvedBaseTargetOid = await walkBackCommits(rawBaseOid, baseBack, baseLabel);
 
-        if (resolvedBaseOid === resolvedCompareHeadOid) {
+        if (resolvedCompareRefOid === resolvedBaseTargetOid) {
           hideProgress();
-          statusMsg.textContent = `ℹ️ Ambos puntos (${effectiveBaseLabel} y ${targetLabel} [HEAD]) apuntan exactamente al mismo commit (${resolvedCompareHeadOid.slice(0, 7)}).`;
+          statusMsg.textContent = `ℹ️ Ambos puntos (${targetLabel} y ${baseLabel}) apuntan exactamente al mismo commit (${resolvedCompareRefOid.slice(0, 7)}).`;
           btnCompare.disabled = false;
           return;
         }
 
-        updateProgress(15, `Buscando ancestro común entre ${effectiveBaseLabel} y ${targetLabel} (HEAD)...`);
+        updateProgress(15, 'Buscando ancestro común entre ambas ramas...');
         await yieldUI();
 
-        const mbOid = await findMergeBase(resolvedBaseOid, resolvedCompareHeadOid);
-        const commonAncestorStartOid = mbOid || resolvedBaseOid;
+        let compareStartOid = resolvedCompareRefOid;
+        let useTwoDots = (baseName === targetName && baseTypeSelect.value === targetTypeSelect.value);
+
+        if (!useTwoDots) {
+          const mbOid = await findMergeBase(resolvedCompareRefOid, resolvedBaseTargetOid);
+          if (!mbOid || mbOid === resolvedBaseTargetOid) {
+            compareStartOid = resolvedCompareRefOid;
+            useTwoDots = true;
+          } else {
+            compareStartOid = mbOid;
+            useTwoDots = false;
+          }
+        }
+
+        cmdViewer.textContent = formatGitCmd(context, targetLabel, baseLabel, useTwoDots, useTwoDots);
+        cmdStatViewer.textContent = formatStatCmd(targetLabel, baseLabel, useTwoDots, useTwoDots);
 
         updateProgress(25, 'Comparando árboles de carpetas (ignorando directorios sin cambios)...');
         await yieldUI();
 
-        const baseCommit = await getCommitInfo(commonAncestorStartOid);
-        const targetCommit = await getCommitInfo(resolvedCompareHeadOid);
+        const startCommit = await getCommitInfo(compareStartOid);
+        const endCommit = await getCommitInfo(resolvedBaseTargetOid);
 
-        // Comparación ultra rápida solo de ramas/carpetas modificadas entre ancestro común y compare (HEAD)
-        const changedEntries = await diffTreesFast(baseCommit.tree, targetCommit.tree);
+        // Comparación inversa: desde compare (como base) hacia base (como destino)
+        const changedEntries = await diffTreesFast(startCommit.tree, endCommit.tree);
         changedEntries.sort((a, b) => a.filepath.localeCompare(b.filepath));
 
         if (changedEntries.length === 0) {
           updateProgress(100, 'Comparación completada');
           setTimeout(hideProgress, 600);
-          statusMsg.textContent = `ℹ️ No hay cambios reales de ${targetLabel} (HEAD) respecto a ${effectiveBaseLabel}.`;
+          statusMsg.textContent = `ℹ️ No hay diferencias de código entre ${targetLabel} y ${baseLabel}.`;
           btnCompare.disabled = false;
           return;
         }
 
-        // Rastrear mensajes de commits únicamente para los archivos que realmente cambiaron en compare (HEAD) desde el ancestro común
         updateProgress(35, `Analizando commits asociados a ${changedEntries.length} archivo(s) modificado(s)...`);
         await yieldUI();
 
-        const commitsList = await getCommitsInRange(commonAncestorStartOid, resolvedCompareHeadOid);
+        const commitsList = await getCommitsInRange(compareStartOid, resolvedBaseTargetOid);
         const fileCommitsMap = {};
         const changedSet = new Set(changedEntries.map(e => e.filepath));
 
@@ -1806,12 +1850,11 @@
           }
         }
 
-        // Generar diffs línea por línea de los archivos cambiados
         for (let i = 0; i < changedEntries.length; i++) {
           const { filepath, oidA, oidB } = changedEntries[i];
           if (i % 3 === 0 || i === changedEntries.length - 1) {
             const pct = 55 + ((i + 1) / changedEntries.length) * 45;
-            updateProgress(pct, `Calculando diff (${i + 1}/${changedEntries.length}): ${filepath}`);
+            updateProgress(pct, `Calculando diff inverso (${i + 1}/${changedEntries.length}): ${filepath}`);
             await yieldUI();
           }
 
@@ -1849,7 +1892,7 @@
 
         updateProgress(100, '¡Comparación finalizada!');
         setTimeout(hideProgress, 800);
-        applyFiltersAndRender(effectiveBaseLabel, `${targetLabel} (HEAD)`);
+        applyFiltersAndRender(targetLabel, baseLabel);
 
       } catch (err) {
         hideProgress();
@@ -2443,6 +2486,9 @@ ${styleTagContent}
     });
 
     document.getElementById('btnSwapBranches').addEventListener('click', () => {
+      const tmpType = baseTypeSelect.value;
+      baseTypeSelect.value = targetTypeSelect.value;
+      targetTypeSelect.value = tmpType;
       const tmpBranch = baseInput.value;
       const tmpBack = baseBackInput.value;
       baseInput.value = targetInput.value;
