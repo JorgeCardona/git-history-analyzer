@@ -1734,11 +1734,11 @@
         updateProgress(5, `Resolviendo referencias (${baseLabel} vs ${targetLabel})...`);
         await yieldUI();
 
-        const originBaseCandidate = baseName.startsWith('origin/') ? baseName : `origin/${baseName}`;
-        const rawBaseOid = (baseName === targetName)
-          ? refsMap[baseName]
-          : (refsMap[originBaseCandidate] || refsMap[baseName]);
-        const rawTargetOid = refsMap[targetName];
+        const rawBaseOid = refsMap[baseName];
+        const originCompareCandidate = targetName.startsWith('origin/') ? targetName : `origin/${targetName}`;
+        const rawTargetOid = (baseName === targetName)
+          ? refsMap[targetName]
+          : (refsMap[originCompareCandidate] || refsMap[targetName]);
 
         if (!rawBaseOid) throw new Error(`La rama base "${baseName}" no existe en este repositorio.`);
         if (!rawTargetOid) throw new Error(`La rama compare "${targetName}" no existe en este repositorio.`);
@@ -1757,16 +1757,13 @@
         await yieldUI();
 
         let compareStartOid = resolvedBaseOid;
-        const compareEndOid = resolvedTargetOid;
+        let compareEndOid = resolvedTargetOid;
 
         if (baseName !== targetName) {
-          // Base = origin/<baseName> (izquierda), Compare = <targetName> / HEAD (derecha)
-          const mbOid = await findMergeBase(resolvedBaseOid, resolvedTargetOid);
-          if (!mbOid || mbOid === resolvedTargetOid) {
-            compareStartOid = resolvedBaseOid;
-          } else {
-            compareStartOid = mbOid;
-          }
+          // Coincide con `git checkout <base>; git diff -U... origin/<compare>...HEAD`
+          const mbOid = await findMergeBase(resolvedTargetOid, resolvedBaseOid);
+          compareStartOid = (mbOid && mbOid !== resolvedBaseOid) ? mbOid : resolvedTargetOid;
+          compareEndOid = resolvedBaseOid;
         }
 
         cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, targetBack);
