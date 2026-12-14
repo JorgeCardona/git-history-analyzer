@@ -1760,10 +1760,10 @@
         let compareEndOid = resolvedTargetOid;
 
         if (baseName !== targetName) {
-          // Coincide con `git checkout <base>; git diff -U... origin/<compare>...HEAD`
-          const mbOid = await findMergeBase(resolvedTargetOid, resolvedBaseOid);
-          compareStartOid = (mbOid && mbOid !== resolvedBaseOid) ? mbOid : resolvedTargetOid;
-          compareEndOid = resolvedBaseOid;
+          // Compara `base` (izquierda) -> `compare` (derecha) directamente para evitar resultados cruzados
+          // entre `ramaX -> dev` y `dev -> ramaX`
+          compareStartOid = resolvedBaseOid;
+          compareEndOid = resolvedTargetOid;
         }
 
         cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName, targetBack);
