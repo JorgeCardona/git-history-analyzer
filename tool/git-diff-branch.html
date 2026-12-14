@@ -1806,16 +1806,8 @@
           }
         }
 
-        // Cuando comparamos dos ramas distintas (base...compare), quedarnos solo con los archivos
-        // tocados por los commits propios de `compare` desde el ancestro común (evitando archivos
-        // de merges en `base` o diferencias ajenas a los cambios de la rama).
-        let finalChangedEntries = changedEntries;
-        if (!noMergeBaseFallback && baseName !== targetName && branchTouchedFiles.size > 0) {
-          finalChangedEntries = changedEntries.filter(e => branchTouchedFiles.has(e.filepath));
-          if (finalChangedEntries.length === 0) {
-            finalChangedEntries = changedEntries;
-          }
-        }
+        // Comparación exacta de árboles entre merge-base (o base) y compare, idéntica a `git diff --stat --summary <base>...<compare>`
+        const finalChangedEntries = changedEntries;
 
         // Generar diffs línea por línea de los archivos cambiados
         for (let i = 0; i < finalChangedEntries.length; i++) {
