@@ -691,7 +691,7 @@
       <div class="field">
         <div style="display: flex; gap: 8px;">
           <button type="button" class="btn-compare" id="btnCompare" disabled style="flex: 2;">▶ 4. Compare Branches</button>
-          <button type="button" class="btn-export" id="btnExportReport" disabled style="flex: 1;" title="Export current comparison report as standalone HTML">📥 Export Report</button>
+          <button type="button" class="btn-export" id="btnExportReport" disabled style="flex: 1; white-space: nowrap; padding: 11px 12px;" title="Export current comparison report as standalone HTML">📥 Export Report</button>
         </div>
         <small id="btnCompareSmall" style="text-align: center;">Runs analysis between base and compare.</small>
       </div>
@@ -1736,19 +1736,25 @@
 
         let compareStartOid = resolvedBaseOid;
 
+        let noMergeBaseFallback = false;
         if (baseName !== targetName) {
           const mbOid = await findMergeBase(resolvedBaseOid, resolvedTargetOid);
           if (!mbOid) {
-            hideProgress();
-            statusMsg.textContent = `⚠️ ${baseLabel}...${targetLabel}: no merge base (no common ancestor found between "${baseLabel}" and "${targetLabel}").`;
-            btnCompare.disabled = false;
-            return;
+            // Sin ancestro común: comparar directamente base contra compare para mostrar los cambios entre ambas ramas
+            compareStartOid = resolvedBaseOid;
+            noMergeBaseFallback = true;
+          } else {
+            compareStartOid = mbOid;
           }
-          compareStartOid = mbOid;
         }
 
-        cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName);
-        cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName);
+        if (noMergeBaseFallback) {
+          cmdViewer.textContent = `git checkout ${baseLabel}; git diff -U${context} ${baseLabel}..${targetLabel}   [no merge-base -> direct diff]`;
+          cmdStatViewer.textContent = `git diff --stat --summary ${baseLabel}..${targetLabel}`;
+        } else {
+          cmdViewer.textContent = formatGitCmd(context, baseLabel, targetLabel, baseName === targetName);
+          cmdStatViewer.textContent = formatStatCmd(baseLabel, targetLabel, baseName === targetName);
+        }
 
         updateProgress(25, 'Comparando árboles de carpetas (ignorando directorios sin cambios)...');
         await yieldUI();
@@ -1768,13 +1774,14 @@
           return;
         }
 
-        // Rastrear mensajes de commits únicamente para los archivos que realmente cambiaron
-        updateProgress(35, `Analizando commits asociados a ${changedEntries.length} archivo(s) modificado(s)...`);
+        // Rastrear commits exclusivos de la rama compare desde el ancestro común (merge-base..compare)
+        updateProgress(35, `Analizando commits exclusivos de ${targetLabel} desde el ancestro común...`);
         await yieldUI();
 
         const commitsList = await getCommitsInRange(compareStartOid, resolvedTargetOid);
         const fileCommitsMap = {};
-        const changedSet = new Set(changedEntries.map(e => e.filepath));
+        const branchTouchedFiles = new Set();
+        const changedMap = new Map(changedEntries.map(e => [e.filepath, e]));
 
         for (let cIdx = 0; cIdx < commitsList.length; cIdx++) {
           const cInfo = commitsList[cIdx];
@@ -1790,22 +1797,32 @@
 
           const commitDiffs = await diffTreesFast(parentTree, cInfo.tree);
           for (const d of commitDiffs) {
-            if (changedSet.has(d.filepath)) {
-              if (!fileCommitsMap[d.filepath]) fileCommitsMap[d.filepath] = [];
-              fileCommitsMap[d.filepath].push({
-                hash: cInfo.oid.slice(0, 7),
-                message: cInfo.message
-              });
-            }
+            branchTouchedFiles.add(d.filepath);
+            if (!fileCommitsMap[d.filepath]) fileCommitsMap[d.filepath] = [];
+            fileCommitsMap[d.filepath].push({
+              hash: cInfo.oid.slice(0, 7),
+              message: cInfo.message
+            });
+          }
+        }
+
+        // Cuando comparamos dos ramas distintas (base...compare), quedarnos solo con los archivos
+        // tocados por los commits propios de `compare` desde el ancestro común (evitando archivos
+        // de merges en `base` o diferencias ajenas a los cambios de la rama).
+        let finalChangedEntries = changedEntries;
+        if (!noMergeBaseFallback && baseName !== targetName && branchTouchedFiles.size > 0) {
+          finalChangedEntries = changedEntries.filter(e => branchTouchedFiles.has(e.filepath));
+          if (finalChangedEntries.length === 0) {
+            finalChangedEntries = changedEntries;
           }
         }
 
         // Generar diffs línea por línea de los archivos cambiados
-        for (let i = 0; i < changedEntries.length; i++) {
-          const { filepath, oidA, oidB } = changedEntries[i];
-          if (i % 3 === 0 || i === changedEntries.length - 1) {
-            const pct = 55 + ((i + 1) / changedEntries.length) * 45;
-            updateProgress(pct, `Calculando diff (${i + 1}/${changedEntries.length}): ${filepath}`);
+        for (let i = 0; i < finalChangedEntries.length; i++) {
+          const { filepath, oidA, oidB } = finalChangedEntries[i];
+          if (i % 3 === 0 || i === finalChangedEntries.length - 1) {
+            const pct = 55 + ((i + 1) / finalChangedEntries.length) * 45;
+            updateProgress(pct, `Calculando diff (${i + 1}/${finalChangedEntries.length}): ${filepath}`);
             await yieldUI();
           }
 
