@@ -1783,6 +1783,7 @@
 
         const rawBaseOid = resolveRefWithOriginFallback(baseName);
         const rawTargetOid = refsMap[targetName] || resolveRefWithOriginFallback(targetName);
+        const rawOriginTargetOid = resolveRefWithOriginFallback(targetName) || rawTargetOid;
         const rawHeadOid = refsMap['HEAD'];
         if (!rawBaseOid) throw new Error(`La rama base "${ensureOriginPrefix(baseName)}" (o "${baseName}") no existe en este repositorio.`);
         if (!rawTargetOid) throw new Error(`La rama destino "${targetName}" no existe en este repositorio.`);
@@ -1872,9 +1873,7 @@
         updateProgress(80, `Calculando ${formatStatCmd(targetLabel)}...`);
         await yieldUI();
 
-        const rawOriginTargetOid = resolveRefWithOriginFallback(targetName) || rawTargetOid;
         const resolvedOriginTargetOid = await walkBackCommits(rawOriginTargetOid, targetBack, ensureOriginPrefix(targetLabel));
-
         if (resolvedOriginTargetOid === rawHeadOid) {
           lastStatItems = [...lastComparedFiles];
         } else {
@@ -2038,23 +2037,6 @@
       const rawWordQuery = wordFilterInput.value.trim();
       const wordQueryLower = rawWordQuery.toLowerCase();
 
-      const filterByQuery = (arr) => arr.filter(item => {
-        const lowerPath = item.filepath.toLowerCase();
-        const fileNameOnly = lowerPath.split('/').pop();
-        if (rawFileQuery) {
-          const matchesEnd = lowerPath.endsWith(rawFileQuery) || fileNameOnly.endsWith(rawFileQuery);
-          const matchesPartial = lowerPath.includes(rawFileQuery);
-          if (!matchesEnd && !matchesPartial) return false;
-        }
-        if (wordQueryLower) {
-          const inCommits = item.commits.some(c => c.message.toLowerCase().includes(wordQueryLower));
-          const inDiffLines = item.lines.some(l => l.toLowerCase().includes(wordQueryLower));
-          const inFullFiles = item.textA.toLowerCase().includes(wordQueryLower) || item.textB.toLowerCase().includes(wordQueryLower);
-          if (!inCommits && !inDiffLines && !inFullFiles) return false;
-        }
-        return true;
-      });
-
       const shownItems = [];
 
       for (const item of lastComparedFiles) {
@@ -2081,7 +2063,23 @@
         renderFileBlock(item, rawWordQuery, matchedInContent);
       }
 
-      renderStatSummary(filterByQuery(lastStatItems));
+      const filteredStatItems = lastStatItems.filter(item => {
+        const lowerPath = item.filepath.toLowerCase();
+        const fileNameOnly = lowerPath.split('/').pop();
+        if (rawFileQuery) {
+          const matchesEnd = lowerPath.endsWith(rawFileQuery) || fileNameOnly.endsWith(rawFileQuery);
+          const matchesPartial = lowerPath.includes(rawFileQuery);
+          if (!matchesEnd && !matchesPartial) return false;
+        }
+        if (wordQueryLower) {
+          const inCommits = item.commits.some(c => c.message.toLowerCase().includes(wordQueryLower));
+          const inDiffLines = item.lines.some(l => l.toLowerCase().includes(wordQueryLower));
+          const inFullFiles = item.textA.toLowerCase().includes(wordQueryLower) || item.textB.toLowerCase().includes(wordQueryLower);
+          if (!inCommits && !inDiffLines && !inFullFiles) return false;
+        }
+        return true;
+      });
+      renderStatSummary(filteredStatItems);
 
       const rangeNote = (baseLabel && targetLabel) ? ` (${baseLabel} → ${targetLabel})` : '';
       statusMsg.textContent = t('showingStatus')(shownItems.length, lastComparedFiles.length, rangeNote);
